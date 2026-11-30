@@ -152,6 +152,9 @@ SPREADSHEET_ID = "1VGdEUGRDFxBjKRLF1KF7EcHIBf3f8ujtN3iPm6TatjI"
 # Fuente donde vive Excluir_correo
 EXCLUSIONES_SPREADSHEET_ID = "15sbBsZcMj8PMkHXByLqjcuqtvsY_2FGYiwhkKPmfIYM"
 HOJA_EXCLUIR_CORREO = "Excluir_correo"
+# Clientes de Cierres LDI: exclusión absoluta, independientemente de la mora.
+CIERRES_LDI_SPREADSHEET_ID = "1ok1JGU5Ke1olS2Mfq-JdDN_rPr3hSEiTnIMnc0yYQU0"
+CIERRES_LDI_HOJA = "Cierres"
 
 # Base maestra para completar nombre y correo de clientes
 CARTERA_BEREX_SPREADSHEET_ID = "13Vf32LzRI2V95dIUqfevzm-ZmsDR3d17UTre_7XJ-UU"
@@ -2393,35 +2396,39 @@ def enriquecer_pab_con_cartera_berex(df_pab):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def obtener_referencias_excluidas():
+    """Unión fail-closed: Excluir_correo y Cierres LDI, siempre columna A."""
+    fuentes = (
+        (EXCLUSIONES_SPREADSHEET_ID, HOJA_EXCLUIR_CORREO),
+        (CIERRES_LDI_SPREADSHEET_ID, CIERRES_LDI_HOJA),
+    )
+    referencias = set()
+    for spreadsheet_id, pestana in fuentes:
+        try:
+            hoja = obtener_hoja_externa(spreadsheet_id, pestana)
+            valores = hoja.col_values(1)
+            if not valores:
+                raise ValueError("Columna A vacía")
+            for valor in valores[1:]:
+                ref = normalizar_referencia(valor)
+                if ref and ref.isdigit():
+                    referencias.add(ref)
+        except Exception as e:
+            raise PermissionError(
+                f"Bloqueo preventivo: no pude leer {pestana}. "
+                "No se permite preparar ni enviar correos mientras falte "
+                f"acceso a una lista de exclusión. Detalle: {e}"
+            ) from e
+    return referencias
 
-    try:
 
-        hoja = obtener_hoja_externa(
-            EXCLUSIONES_SPREADSHEET_ID,
-            HOJA_EXCLUIR_CORREO
-        )
+def validar_exclusion_preenvio(referencia, referencias_excluidas):
+    """Requiere referencia trazable; nunca envía si está excluida."""
+    ref = normalizar_referencia(referencia)
+    if not ref or not ref.isdigit():
+        raise ValueError("Envío bloqueado: referencia ausente o inválida.")
+    if ref in referencias_excluidas:
+        raise ValueError("Envío bloqueado: referencia en Excluir_correo o Cierres LDI.")
 
-        valores = hoja.col_values(1)
-
-        if not valores:
-            return set()
-
-        referencias = {
-            str(v).strip()
-            for v in valores[1:]
-            if str(v).strip()
-        }
-
-        return referencias
-
-    except Exception as e:
-
-        raise PermissionError(
-            "No pude consultar Excluir_correo. "
-            "Por seguridad no se permitirá agregar el recordatorio "
-            "a COLA_ENVIO hasta que la cuenta de servicio tenga acceso "
-            f"al archivo de exclusiones. Detalle: {e}"
-        )
 
 
 def _extraer_dias_mora_texto(valor):
@@ -2981,7 +2988,7 @@ def agregar_recordatorio_pab_a_cola(
 
     referencias_excluidas = obtener_referencias_excluidas()
 
-    if referencia in referencias_excluidas:
+    if normalizar_referencia(referencia) in referencias_excluidas:
         raise ValueError(
             "Referencia bloqueada en Excluir_correo."
         )
@@ -3182,6 +3189,15 @@ def enviar_id_envio_gmail(id_envio, credenciales):
     if estado != "BORRADOR":
         raise ValueError(f"{id_envio} está en estado {estado}; no se reenviará.")
 
+    # Releer las exclusiones antes de cada correo individual de recordatorio.
+    obtener_referencias_excluidas.clear()
+    try:
+        validar_exclusion_preenvio(val("REFERENCIA"), obtener_referencias_excluidas())
+    except ValueError as bloqueo:
+        hoja.update_cell(fila_num, idx["ESTADO"] + 1, "BLOQUEADO")
+        hoja.update_cell(fila_num, idx["ERROR"] + 1, str(bloqueo)[:500])
+        return {"estado": "BLOQUEADO", "gmail_id": ""}
+    # Si falla la lectura, la excepción detiene el envío (fail-closed).
     intentos = entero_seguro(val("INTENTOS"), 0)
     hoja.update_cell(fila_num, idx["ESTADO"] + 1, "ENVIANDO")
     hoja.update_cell(fila_num, idx["INTENTOS"] + 1, intentos + 1)
@@ -3927,10 +3943,13 @@ def preparar_campana_en_cola(id_campana, df_destinatarios):
     filas = []
     agregados = 0
     omitidos = 0
+    # Segunda protección al escribir BORRADOR (incluye campañas ya creadas).
+    obtener_referencias_excluidas.clear()
+    exclusiones_vigentes = obtener_referencias_excluidas()
 
     for _, f in df_destinatarios.iterrows():
         ref = normalizar_referencia(f.get("REFERENCIA", ""))
-        if not ref:
+        if not ref or ref in exclusiones_vigentes:
             omitidos += 1
             continue
 
@@ -4221,7 +4240,7 @@ def enviar_campana_ahora_gmail(id_campana, credenciales, tamano_lote=10):
 
     enc = [str(x).strip() for x in valores[0]]
     requeridas = {
-        "ID_ENVIO", "ID_CAMPAÑA", "EMAIL", "ASUNTO", "CUERPO", "ESTADO",
+        "ID_ENVIO", "ID_CAMPAÑA", "REFERENCIA", "EMAIL", "ASUNTO", "CUERPO", "ESTADO",
         "FECHA_ENVIO", "INTENTOS", "ERROR", "ID_MENSAJE"
     }
     faltan = requeridas - set(enc)
@@ -4259,6 +4278,10 @@ def enviar_campana_ahora_gmail(id_campana, credenciales, tamano_lote=10):
 
     for inicio in range(0, len(filas_objetivo), tamano_lote):
         lote = filas_objetivo[inicio:inicio + tamano_lote]
+        # Actualizar la unión antes de cada lote. Si falla alguna hoja,
+        # se detiene el envío por completo, no se presupone lista vacía.
+        obtener_referencias_excluidas.clear()
+        exclusiones_vigentes = obtener_referencias_excluidas()
 
         # 1) Reservar TODO el lote en una sola petición a Sheets.
         cambios_reserva = []
@@ -4290,6 +4313,7 @@ def enviar_campana_ahora_gmail(id_campana, credenciales, tamano_lote=10):
             cuerpo = val("CUERPO")
 
             try:
+                validar_exclusion_preenvio(val("REFERENCIA"), exclusiones_vigentes)
                 respuesta = enviar_mensaje_gmail(
                     credenciales=credenciales,
                     destinatario=email,
@@ -4302,6 +4326,15 @@ def enviar_campana_ahora_gmail(id_campana, credenciales, tamano_lote=10):
                 resultados_lote.append((numero_fila, "ENVIADO", fecha_envio, gmail_id, ""))
                 enviados += 1
                 detalle.append({"EMAIL": email, "RESULTADO": "ENVIADO"})
+            except ValueError as e:
+                # Exclusión absoluta: no se ejecutó Gmail.
+                if str(e).startswith("Envío bloqueado:"):
+                    resultados_lote.append((numero_fila, "BLOQUEADO", "", "", str(e)[:500]))
+                    detalle.append({"EMAIL": email, "RESULTADO": f"BLOQUEADO: {e}"})
+                else:
+                    resultados_lote.append((numero_fila, "ERROR", "", "", str(e)[:500]))
+                    errores += 1
+                    detalle.append({"EMAIL": email, "RESULTADO": f"ERROR: {e}"})
             except Exception as e:
                 resultados_lote.append((numero_fila, "ERROR", "", "", str(e)[:500]))
                 errores += 1
