@@ -3310,28 +3310,20 @@ def _fecha_desde_nombre_pestana(nombre):
     except Exception: return None
 
 def obtener_pestana_alianzas_mas_reciente():
+    """Fuente fija de Alianzas Ilocalizados: pestaña Enviar_Ahora.
+
+    Mantener el nombre de la función por compatibilidad con leer_fuente_alianzas.
+    La campaña independiente Depósito Extra continúa utilizando la pestaña DE.
     """
-    Pestaña que actualmente contiene la base de clientes
-    para la campaña de Alianzas.
-    """
-    nombre_objetivo = max(((_fecha_desde_nombre_pestana(ws.title), ws.title) for ws in obtener_gc().open_by_key(ALIANZAS_SOURCE_SPREADSHEET_ID).worksheets() if _fecha_desde_nombre_pestana(ws.title) is not None and _fecha_desde_nombre_pestana(ws.title) <= datetime.now(TZ).date()), default=(None, None))[1]
-
-    libro = obtener_gc().open_by_key(
-        ALIANZAS_SOURCE_SPREADSHEET_ID
-    )
-
-    disponibles = [
-        str(ws.title).strip()
-        for ws in libro.worksheets()
-    ]
-
+    nombre_objetivo = "Enviar_Ahora"
+    libro = obtener_gc().open_by_key(ALIANZAS_SOURCE_SPREADSHEET_ID)
+    disponibles = [str(ws.title).strip() for ws in libro.worksheets()]
     if nombre_objetivo not in disponibles:
         raise ValueError(
             f"No encontré la pestaña {nombre_objetivo} "
-            f"en Masivos_Descuento. "
+            f"en Masivos_Descuento_Ilocalizado. "
             f"Pestañas disponibles: {', '.join(disponibles)}"
         )
-
     return nombre_objetivo
 
 def leer_fuente_alianzas():
