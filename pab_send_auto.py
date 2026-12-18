@@ -142,9 +142,8 @@ CARTERA_BEREX_ID = "13Vf32LzRI2V95dIUqfevzm-ZmsDR3d17UTre_7XJ-UU"
 EXCLUSIONES_ID = "15sbBsZcMj8PMkHXByLqjcuqtvsY_2FGYiwhkKPmfIYM"
 
 GMAIL_FROM = "estructurados@gobravo.com.co"
-GMAIL_SCOPES = [
-    "https://www.googleapis.com/auth/gmail.send",
-]
+from gmail_sender_guard import GMAIL_SCOPES_IDENTIDAD, validar_identidad_gmail
+GMAIL_SCOPES = GMAIL_SCOPES_IDENTIDAD
 
 
 def txt(v):
@@ -465,6 +464,7 @@ def gmail_service():
         client_secret=client_secret,
         scopes=GMAIL_SCOPES,
     )
+    validar_identidad_gmail(creds)
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
 
 
