@@ -11,6 +11,7 @@ from googleapiclient.discovery import build
 from mora1_dioben import norm, ref, parse_date, rows, value, ID_DI0BEN, ID_MASIVOS, DIAS_ESPECIALES
 from mora1_reglas import puede_enviar
 from mora1_html import html_mora1
+from gmail_sender_guard import GMAIL_SCOPES_IDENTIDAD, validar_identidad_gmail
 
 TZ=ZoneInfo("America/Bogota")
 TRUE={"TRUE","VERDADERO","SI","1","X"}
@@ -134,9 +135,9 @@ def main():
         token_uri="https://oauth2.googleapis.com/token",
         client_id=getenv_required("GMAIL_CLIENT_ID"),
         client_secret=getenv_required("GMAIL_CLIENT_SECRET"),
-        scopes=["https://www.googleapis.com/auth/gmail.send"],
+        scopes=GMAIL_SCOPES_IDENTIDAD,
     )
-    oauth.refresh(Request())
+    validar_identidad_gmail(oauth)
     gmail=build("gmail","v1",credentials=oauth,cache_discovery=False)
     ws=target.worksheet("COLA_ENVIO")
     sent=0

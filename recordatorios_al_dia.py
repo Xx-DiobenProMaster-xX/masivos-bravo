@@ -104,9 +104,9 @@ GMAIL_FROM = "estructurados@gobravo.com.co"
 
 GMAIL_REPLY_TO = "estructurados@gobravo.com.co"
 
-GMAIL_SCOPES = [
-    "https://www.googleapis.com/auth/gmail.send"
-]
+from gmail_sender_guard import GMAIL_SCOPES_IDENTIDAD, validar_identidad_gmail
+
+GMAIL_SCOPES = GMAIL_SCOPES_IDENTIDAD
 
 
 # ============================================================
@@ -443,9 +443,7 @@ def cliente_gmail():
 
     )
 
-    cred.refresh(
-        Request()
-    )
+    validar_identidad_gmail(cred)
 
     return build(
 

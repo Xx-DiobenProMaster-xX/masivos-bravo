@@ -8,6 +8,7 @@ from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from google.oauth2.credentials import Credentials as UserCredentials
+from gmail_sender_guard import GMAIL_SCOPES_IDENTIDAD, validar_identidad_gmail
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 import base64
@@ -264,8 +265,9 @@ def gmail_service():
         token_uri="https://oauth2.googleapis.com/token",
         client_id=client_id,
         client_secret=client_secret,
-        scopes=["https://www.googleapis.com/auth/gmail.send"],
+        scopes=GMAIL_SCOPES_IDENTIDAD,
     )
+    validar_identidad_gmail(creds)
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
 
 
